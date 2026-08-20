@@ -16,6 +16,11 @@ return new class extends Migration
             $table->unsignedInteger('price');
             $table->unsignedInteger('subtotal');
             $table->timestamps();
+
+            // SQLite does not auto-index FK columns — needed for eager-loading joins
+            // (Transaction::with('details.product')) at seed scale.
+            $table->index('transaction_id');
+            $table->index('product_id');
         });
     }
 

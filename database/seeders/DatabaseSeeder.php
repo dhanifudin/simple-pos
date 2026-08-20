@@ -3,19 +3,21 @@
 namespace Database\Seeders;
 
 use App\Models\Category;
-use App\Models\Product;
-use App\Models\Transaction;
-use App\Models\TransactionDetail;
 use App\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 
 class DatabaseSeeder extends Seeder
 {
     /**
-     * Seed the application's database with sample data for the POS/kasir UMKM case study.
+     * Seed the database with enough data to demonstrate pagination at a realistic scale,
+     * using bulk inserts (not per-row Eloquent create()) so seeding stays fast:
+     * ~300 products and ~2,500 transactions (~6,000+ line items).
      */
     public function run(): void
     {
+        $start = microtime(true);
+
         $admin = User::factory()->create([
             'name' => 'Admin Toko',
             'email' => 'admin@pos.test',
@@ -28,10 +30,36 @@ class DatabaseSeeder extends Seeder
             'role' => 'kasir',
         ]);
 
-        $categories = collect(['Makanan', 'Minuman', 'Snack', 'Kebutuhan Rumah'])
-            ->map(fn (string $name) => Category::create(['name' => $name]));
+        $categoryNames = ['Makanan', 'Minuman', 'Snack', 'Kebutuhan Rumah', 'Kebersihan', 'Alat Tulis', 'Rokok', 'Frozen Food'];
+        $categories = collect($categoryNames)->map(fn (string $name) => Category::create(['name' => $name]));
+        $categoryIds = $categories->pluck('id')->all();
 
-        $products = [
+        $productIds = $this->seedProducts($categoryIds);
+        [$transactionCount, $detailCount] = $this->seedTransactions([$admin->id, $kasir->id], $productIds);
+
+        $elapsed = round(microtime(true) - $start, 2);
+
+        $this->command?->info(sprintf(
+            'Seeded: %d categories, %d products, %d transactions, %d line items in %ss.',
+            count($categoryIds),
+            count($productIds),
+            $transactionCount,
+            $detailCount,
+            $elapsed
+        ));
+    }
+
+    /**
+     * Bulk-insert ~300 products in chunks. A curated set of 12 recognizable UMKM products
+     * comes first (used by the seeded sample transactions and manual testing), followed by
+     * synthetic products to reach demo scale — chunked at 100 rows/insert to stay well under
+     * SQLite's ~999 bound-parameter limit per statement.
+     *
+     * @return int[] product IDs in insertion order
+     */
+    private function seedProducts(array $categoryIds): array
+    {
+        $curated = [
             ['Beras 5kg', 'BRS-001', 65000, 40],
             ['Minyak Goreng 1L', 'MYK-001', 18000, 60],
             ['Gula Pasir 1kg', 'GLA-001', 15000, 50],
@@ -46,42 +74,124 @@ class DatabaseSeeder extends Seeder
             ['Tisu Gulung', 'TIS-001', 9000, 65],
         ];
 
-        $productModels = collect($products)->map(
-            fn (array $p, int $i) => Product::create([
-                'category_id' => $categories[$i % $categories->count()]->id,
-                'name' => $p[0],
-                'sku' => $p[1],
-                'price' => $p[2],
-                'stock' => $p[3],
-            ])
-        );
+        $now = now();
+        $rows = [];
 
-        // Sample transactions so reports/API demos have data on first run.
-        foreach (range(1, 3) as $n) {
-            $items = $productModels->random(3);
-            $total = 0;
+        foreach ($curated as $i => [$name, $sku, $price, $stock]) {
+            $rows[] = [
+                'category_id' => $categoryIds[$i % count($categoryIds)],
+                'name' => $name,
+                'sku' => $sku,
+                'price' => $price,
+                'stock' => $stock,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
 
-            $transaction = Transaction::create([
-                'user_id' => $kasir->id,
-                'invoice_no' => 'INV-' . now()->format('Ymd') . '-' . str_pad((string) $n, 4, '0', STR_PAD_LEFT),
-                'total' => 0,
-            ]);
+        // Synthetic products up to ~300 total. A fixed portion is deliberately low-stock
+        // (< 10) so the dashboard's "stok menipis" widget has something to show.
+        $target = 300;
+        $syntheticCount = $target - count($curated);
+        $adjectives = ['Premium', 'Ekonomis', 'Grosir', 'Spesial', 'Hemat', 'Klasik', 'Pilihan', 'Favorit'];
+        $nouns = ['Paket', 'Botol', 'Kemasan', 'Sachet', 'Kotak', 'Renceng', 'Karung', 'Toples'];
 
-            foreach ($items as $product) {
-                $qty = random_int(1, 3);
-                $subtotal = $product->price * $qty;
-                $total += $subtotal;
+        for ($i = 0; $i < $syntheticCount; $i++) {
+            $lowStock = $i % 20 === 0; // ~5% of synthetic products are low-stock demo rows
 
-                TransactionDetail::create([
-                    'transaction_id' => $transaction->id,
-                    'product_id' => $product->id,
-                    'qty' => $qty,
-                    'price' => $product->price,
-                    'subtotal' => $subtotal,
-                ]);
+            $rows[] = [
+                'category_id' => $categoryIds[$i % count($categoryIds)],
+                'name' => $adjectives[$i % count($adjectives)] . ' ' . $nouns[($i + 3) % count($nouns)] . ' #' . ($i + 1),
+                'sku' => 'GEN-' . str_pad((string) ($i + 1), 4, '0', STR_PAD_LEFT),
+                'price' => (($i * 37) % 48 + 2) * 1000, // 2.000 - 50.000
+                'stock' => $lowStock ? ($i % 9) + 1 : (($i * 13) % 180) + 15,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('products')->insert($chunk);
+        }
+
+        return range(1, count($rows));
+    }
+
+    /**
+     * Bulk-insert ~2,500 transactions (1-4 items each) with their line items, chunked at
+     * 100 rows/insert per table. Dates are spread across the last 120 days so the reports
+     * date-range filter has something to filter. Wrapped in one DB transaction so the whole
+     * seed either commits atomically or not at all.
+     *
+     * @return array{0:int,1:int} [transaction count, detail row count]
+     */
+    private function seedTransactions(array $userIds, array $productIds): array
+    {
+        // Snapshot product prices once (avoids 2,500+ individual lookups during generation).
+        $prices = DB::table('products')->pluck('price', 'id');
+
+        $now = now();
+        $transactionRows = [];
+        $detailRows = [];
+        $transactionCount = 2500;
+
+        DB::transaction(function () use ($userIds, $productIds, $prices, $now, $transactionCount, &$transactionRows, &$detailRows) {
+            for ($t = 1; $t <= $transactionCount; $t++) {
+                $daysAgo = $t % 120;
+                $createdAt = $now->copy()->subDays($daysAgo)->subMinutes(($t * 7) % 1440);
+
+                $itemCount = ($t % 4) + 1; // 1-4 items per transaction
+                $offset = ($t * 31) % count($productIds);
+                $total = 0;
+                $items = [];
+
+                for ($n = 0; $n < $itemCount; $n++) {
+                    $productId = $productIds[($offset + $n * 17) % count($productIds)];
+                    $qty = (($t + $n) % 5) + 1; // 1-5
+                    $price = $prices[$productId];
+                    $subtotal = $price * $qty;
+                    $total += $subtotal;
+
+                    $items[] = [
+                        'product_id' => $productId,
+                        'qty' => $qty,
+                        'price' => $price,
+                        'subtotal' => $subtotal,
+                    ];
+                }
+
+                $transactionRows[] = [
+                    'user_id' => $userIds[$t % count($userIds)],
+                    'invoice_no' => 'INV-' . $createdAt->format('Ymd') . '-' . str_pad((string) $t, 6, '0', STR_PAD_LEFT),
+                    'total' => $total,
+                    'created_at' => $createdAt,
+                    'updated_at' => $createdAt,
+                ];
+
+                foreach ($items as $item) {
+                    // transaction_id resolved after insert (see below) — placeholder index kept via array position.
+                    $detailRows[] = $item + ['__transaction_index' => $t - 1, 'created_at' => $createdAt, 'updated_at' => $createdAt];
+                }
             }
 
-            $transaction->update(['total' => $total]);
+            foreach (array_chunk($transactionRows, 100) as $chunk) {
+                DB::table('transactions')->insert($chunk);
+            }
+        });
+
+        // transactions were inserted in order on an empty table, so IDs are sequential from 1.
+        $transactionIds = range(1, count($transactionRows));
+
+        foreach ($detailRows as &$row) {
+            $row['transaction_id'] = $transactionIds[$row['__transaction_index']];
+            unset($row['__transaction_index']);
         }
+        unset($row);
+
+        foreach (array_chunk($detailRows, 100) as $chunk) {
+            DB::table('transaction_details')->insert($chunk);
+        }
+
+        return [count($transactionRows), count($detailRows)];
     }
 }

@@ -14,6 +14,11 @@ return new class extends Migration
             $table->string('invoice_no')->unique();
             $table->unsignedInteger('total');
             $table->timestamps();
+
+            // SQLite does not auto-index FK columns — explicit index for listing pagination
+            // (ORDER BY created_at) and per-user transaction lookups.
+            $table->index('user_id');
+            $table->index('created_at');
         });
     }
 

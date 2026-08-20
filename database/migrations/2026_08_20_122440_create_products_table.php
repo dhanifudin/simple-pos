@@ -16,6 +16,10 @@ return new class extends Migration
             $table->unsignedInteger('price');
             $table->unsignedInteger('stock')->default(0);
             $table->timestamps();
+
+            // SQLite does not auto-index FK columns (unlike MySQL) — index explicitly
+            // for report/listing query performance at seed scale.
+            $table->index('category_id');
         });
     }
 
