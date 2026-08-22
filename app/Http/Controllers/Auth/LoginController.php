@@ -28,6 +28,14 @@ class LoginController extends Controller
             ])->onlyInput('email');
         }
 
+        if (! Auth::user()->is_active) {
+            Auth::logout();
+
+            return back()->withErrors([
+                'email' => 'Akun dinonaktifkan. Hubungi admin.',
+            ])->onlyInput('email');
+        }
+
         $request->session()->regenerate();
 
         return redirect()->intended(route('dashboard'));

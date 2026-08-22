@@ -29,6 +29,12 @@ class AuthController extends Controller
             ]);
         }
 
+        if (! $user->is_active) {
+            throw ValidationException::withMessages([
+                'email' => ['Akun dinonaktifkan. Hubungi admin.'],
+            ]);
+        }
+
         $token = $user->createToken('kasir-mobile')->plainTextToken;
 
         return response()->json([

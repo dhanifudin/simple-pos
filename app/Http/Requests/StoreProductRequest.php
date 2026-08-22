@@ -15,13 +15,18 @@ class StoreProductRequest extends FormRequest
     public function rules(): array
     {
         $productId = $this->route('product')?->id;
+        $isUpdate = $productId !== null;
 
         return [
             'category_id' => ['required', 'exists:categories,id'],
             'name' => ['required', 'string', 'max:255'],
             'sku' => ['required', 'string', 'max:50', Rule::unique('products', 'sku')->ignore($productId)],
             'price' => ['required', 'integer', 'min:0'],
-            'stock' => ['required', 'integer', 'min:0'],
+            // Stock is set at creation only; changing an existing product's stock
+            // goes through ProductController::adjustStock() so it's always logged.
+            'stock' => $isUpdate ? ['sometimes'] : ['required', 'integer', 'min:0'],
+            'is_active' => ['sometimes', 'boolean'],
+            'image' => ['nullable', 'image', 'max:2048'],
         ];
     }
 

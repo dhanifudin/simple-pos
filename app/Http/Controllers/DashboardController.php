@@ -13,16 +13,33 @@ class DashboardController extends Controller
     {
         $user = Auth::user();
 
-        $todayTotal = Transaction::whereDate('created_at', today())
+        $todayTotal = Transaction::completed()
+            ->whereDate('created_at', today())
             ->when(! $user->isAdmin(), fn ($q) => $q->where('user_id', $user->id))
             ->sum('total');
 
-        $todayCount = Transaction::whereDate('created_at', today())
+        $todayCount = Transaction::completed()
+            ->whereDate('created_at', today())
             ->when(! $user->isAdmin(), fn ($q) => $q->where('user_id', $user->id))
             ->count();
 
         $lowStock = Product::where('stock', '<', 10)->orderBy('stock')->limit(5)->get();
 
-        return view('dashboard', compact('todayTotal', 'todayCount', 'lowStock'));
+        $rangeStart = today()->subDays(6);
+        $dailyTotals = Transaction::completed()
+            ->whereBetween('created_at', [$rangeStart->copy()->startOfDay(), today()->endOfDay()])
+            ->when(! $user->isAdmin(), fn ($q) => $q->where('user_id', $user->id))
+            ->selectRaw('date(created_at) as day, sum(total) as total')
+            ->groupBy('day')
+            ->pluck('total', 'day');
+
+        $weekSeries = collect(range(0, 6))->map(function (int $offset) use ($rangeStart, $dailyTotals) {
+            $date = $rangeStart->copy()->addDays($offset);
+            $key = $date->format('Y-m-d');
+
+            return ['label' => $date->translatedFormat('D'), 'total' => (int) ($dailyTotals[$key] ?? 0)];
+        });
+
+        return view('dashboard', compact('todayTotal', 'todayCount', 'lowStock', 'weekSeries'));
     }
 }
