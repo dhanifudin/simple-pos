@@ -143,7 +143,7 @@ memang tidak punya increment langsung), lihat bagian 7 di `../docs/RPS-PWL-align
 | 7 | 7 | Autentikasi, RBAC | Login, middleware `role:admin` |
 | — | 8 (UTS) | Milestone studi kasus | Demo aplikasi hasil increment 1–7 |
 | 9 | 9 | Pengolahan data, import/export | Laporan penjualan (CSV export), import produk (CSV) |
-| 10 | 10 | Arsitektur & desain API | Sanctum token auth, API produk/transaksi untuk kasir mobile |
+| 10 | 10 | Arsitektur & desain API | Sanctum token auth, API produk/transaksi untuk kasir mobile, plus `php artisan api:demo` — contoh klien yang mengonsumsi API tersebut (login, ambil produk, buat transaksi) |
 | 11 | 3 | Asset bundling & build pipeline | Migrasi dari Tailwind CDN ke Vite + Tailwind v4 + Alpine.js sebagai dependency ter-bundle |
 | 12 | 9, 14 | Ekspor dokumen & revamp UI/UX | Laporan PDF & struk PDF (DomPDF), rekap per-hari & produk terlaris, desain ulang tampilan (design system "till & ledger") |
 | 13 | 4, 10 | Perbaikan domain model & API design | Status aktif/nonaktif produk menggantikan delete (FK riwayat transaksi), paginasi & pencarian server-side di kasir dengan keranjang persisten (sessionStorage), paginasi API produk, penanganan galat stok tanpa 500 |
